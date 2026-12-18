@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Routes, Route, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { api } from "./api.js";
 import EventsPage from "./pages/EventsPage.jsx";
 import EventPage from "./pages/EventPage.jsx";
 import EventHome from "./pages/event/EventHome.jsx";
@@ -36,17 +37,54 @@ export default function App() {
     location.pathname === "/registro" ||
     location.pathname.startsWith("/verificar-correo");
   // En el dominio propio del evento, la raíz es una portada pública
-  // independiente (el servidor inyecta la meta `de-custom-domain`).
-  const customHome = isCustomDomainHost() && location.pathname === "/";
-  const isLanding = location.pathname === "/" && !customHome;
+  // independiente. En el servidor Express llega inyectada la meta
+  // `de-custom-domain`; en Vercel el HTML lo sirve el servicio Vite, así que
+  // si falta la meta preguntamos a la API pública si el host tiene evento.
+  const markerCustomHome = isCustomDomainHost();
+  const [customHome, setCustomHome] = useState(
+    markerCustomHome && location.pathname === "/"
+  );
+  const [checkingCustomHome, setCheckingCustomHome] = useState(
+    !markerCustomHome && location.pathname === "/"
+  );
+  const isLanding = location.pathname === "/" && !customHome && !checkingCustomHome;
+
+  useEffect(() => {
+    if (location.pathname !== "/") {
+      setCheckingCustomHome(false);
+      return;
+    }
+    if (markerCustomHome || customHome) {
+      setCustomHome(true);
+      setCheckingCustomHome(false);
+      return;
+    }
+    let alive = true;
+    setCheckingCustomHome(true);
+    api.public
+      .event()
+      .then(() => {
+        if (!alive) return;
+        setCustomHome(true);
+        setCheckingCustomHome(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setCustomHome(false);
+        setCheckingCustomHome(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [location.pathname, markerCustomHome, customHome]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = isInvitation
       ? "dark"
-      : isLanding || customHome
+      : isLanding || customHome || checkingCustomHome
         ? "light"
         : theme;
-  }, [isInvitation, isLanding, customHome, theme]);
+  }, [isInvitation, isLanding, customHome, checkingCustomHome, theme]);
 
   const handleLogout = async () => {
     await logout();
@@ -60,9 +98,17 @@ export default function App() {
         : "text-gray-300 hover:bg-gray-800 hover:text-white"
     }`;
 
+  if (checkingCustomHome) {
+    return (
+      <div aria-busy="true" className="min-h-[100svh] bg-[#fcfbf7]">
+        <span className="sr-only">Cargando…</span>
+      </div>
+    );
+  }
+
   // Portada pública del dominio propio. Va ANTES de la landing: en `/`
   // dentro del dominio del evento nunca se muestra DisplayEvent.
-  if (customHome) {
+  if (customHome && location.pathname === "/") {
     return (
       <Suspense
         fallback={
